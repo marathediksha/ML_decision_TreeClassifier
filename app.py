@@ -1,7 +1,7 @@
 """Single-file Django frontend for decision_tree_model.pkl.
 
-Run:  python app.py                      (http://127.0.0.1:8000)
-      python app.py runserver 0.0.0.0:8000
+Run locally:  python app.py                (http://127.0.0.1:8000)
+Deploy:       gunicorn app:application
 """
 import os
 import pickle
@@ -133,14 +133,24 @@ INDEX_HTML = """<!doctype html>
 # --------------------------------------------------------------------------
 # Django configuration (must happen before importing forms/views machinery)
 # --------------------------------------------------------------------------
+ON_RENDER = "RENDER" in os.environ  # Render sets this variable
+RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+
 if not settings.configured:
+    hosts = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
+    if RENDER_HOST:
+        hosts.append(RENDER_HOST)
     settings.configure(
-        DEBUG=os.environ.get("DJANGO_DEBUG", "1") == "1",
+        DEBUG=os.environ.get("DJANGO_DEBUG", "0" if ON_RENDER else "1") == "1",
         SECRET_KEY=os.environ.get("DJANGO_SECRET_KEY", "dev-only-change-me"),
-        ALLOWED_HOSTS=os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(","),
+        ALLOWED_HOSTS=hosts,
+        CSRF_TRUSTED_ORIGINS=[f"https://{RENDER_HOST}"] if RENDER_HOST else [],
+        # Render terminates HTTPS at its proxy and forwards plain HTTP to the app.
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
         ROOT_URLCONF=__name__,
         MIDDLEWARE=[
             "django.middleware.security.SecurityMiddleware",
+            "django.middleware.common.CommonMiddleware",
             "django.middleware.csrf.CsrfViewMiddleware",
         ],
         INSTALLED_APPS=[],
@@ -156,6 +166,7 @@ if not settings.configured:
 
 from django import forms  # noqa: E402
 from django.core.management import execute_from_command_line  # noqa: E402
+from django.core.wsgi import get_wsgi_application  # noqa: E402
 from django.shortcuts import render  # noqa: E402
 from django.urls import path  # noqa: E402
 
@@ -318,6 +329,9 @@ def index(request):
 
 
 urlpatterns = [path("", index)]
+
+# WSGI entry point for production servers:  gunicorn app:application
+application = get_wsgi_application()
 
 if __name__ == "__main__":
     if not MODEL_PATH.exists():
